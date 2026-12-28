@@ -1,0 +1,63 @@
+workflows:
+  multi-muse-ios:
+    name: multi-muse iOS (unsigned IPA)
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    cache:
+      cache_paths:
+        - $HOME/.cargo/registry
+        - $HOME/.cargo/git
+        - $HOME/Library/Caches/CocoaPods
+    environment:
+      xcode: 16.4
+      node: 22
+      vars:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        DEVELOPER_DIR: /Applications/Xcode-16.4.app/Contents/Developer
+    scripts:
+      - name: Install iOS build dependencies
+        script: |
+          set -euo pipefail
+          for pkg in xcodegen libimobiledevice cocoapods; do
+            brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
+          done
+      - name: Install Rust and iOS target
+        script: |
+          set -euo pipefail
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup target add aarch64-apple-ios
+          rustc --version
+          cargo --version
+      - name: Install JavaScript dependencies
+        script: |
+          set -euo pipefail
+          npm ci
+      - name: Build and verify unsigned IPA
+        script: |
+          set -euo pipefail
+          mkdir -p artifacts
+          bash scripts/build-ios-ipa.sh 2>&1 | tee artifacts/ios-build.log
+          IPA=src-tauri/target/ios/account-manager-ios-unsigned.ipa
+          test -s "$IPA"
+          python3 - "$IPA" <<'PY'
+          import pathlib, plistlib, sys, zipfile
+          ipa = pathlib.Path(sys.argv[1])
+          with zipfile.ZipFile(ipa) as z:
+              names = z.namelist()
+              apps = sorted({n.split('/')[1] for n in names if n.startswith('Payload/') and n.count('/') >= 2 and n.split('/')[1].endswith('.app')})
+              if len(apps) != 1:
+                  raise SystemExit(f'Expected exactly one app bundle, got {apps}')
+              app = apps[0]
+              info = plistlib.loads(z.read(f'Payload/{app}/Info.plist'))
+              exe = info.get('CFBundleExecutable')
+              if not exe or f'Payload/{app}/{exe}' not in names:
+                  raise SystemExit('Missing app executable')
+              print(f"IPA_OK bundle={info.get('CFBundleIdentifier')} version={info.get('CFBundleShortVersionString')} build={info.get('CFBundleVersion')} app={app} bytes={ipa.stat().st_size}")
+          PY
+    artifacts:
+      - src-tauri/target/ios/account-manager-ios-unsigned.ipa
+      - artifacts/ios-build.log
