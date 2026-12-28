@@ -4,6 +4,7 @@ fn dot_callback_state_matches(expected: &str, supplied: Option<&str>) -> bool {
   supplied.map(str::trim) == Some(expected.trim())
 }
 
+#[cfg(any(desktop, target_os = "android"))]
 fn take_cue_callback_entry(
   state: &mut PendingCueLoginState,
   parsed_nonce: Option<&str>,
@@ -3229,6 +3230,7 @@ mod security_tests {
     assert!(single.latest_nonce.is_none());
   }
 
+  #[cfg(any(desktop, target_os = "android"))]
   #[test]
   fn cue_callback_nonce_rejects_wrong_and_ambiguous_missing_nonce() {
     type Waiter = Option<tokio::sync::oneshot::Sender<Result<ManagerSnapshot, String>>>;
