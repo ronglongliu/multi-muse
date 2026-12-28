@@ -9,6 +9,12 @@
       "sha256": "e9a33fcf2afa4071f19b9af6e1da1ce673427396131bcdc8194607b4c2b62017",
       "filename": "multi-muse-windows-x64-setup.exe",
       "size": 36738608
+    },
+    "macos": {
+      "url": "https://github.com/zzzzes/multi-muse/releases/download/v2.4.0/multi-muse-macos-universal.app.tar.gz",
+      "sha256": "9b217cac4724e082fbc576406c55f5fc1f82c4ba47a2d2d885abfee3afee7d52",
+      "filename": "multi-muse-macos-universal.app.tar.gz",
+      "size": 98505933
     }
   }
 }
