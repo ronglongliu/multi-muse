@@ -39,6 +39,8 @@ workflows:
       - name: Build and verify unsigned IPA
         script: |
           set -euo pipefail
+          export PATH="$HOME/.cargo/bin:$PATH"
+          command -v cargo
           mkdir -p artifacts
           bash scripts/build-ios-ipa.sh 2>&1 | tee artifacts/ios-build.log
           IPA=src-tauri/target/ios/account-manager-ios-unsigned.ipa
