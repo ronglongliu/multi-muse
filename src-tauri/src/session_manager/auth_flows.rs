@@ -2582,11 +2582,20 @@ impl SessionManager {
           return Err(format!("小豆登录代理不可用: {err}"));
         }
       };
+      let auth_has_proxy = resolved_mobile_proxy.is_some();
+      let auth_fp_profile = crate::account_env::fingerprint_profile_for(
+        &account.uuid,
+        account.fingerprint_reset_nonce.unwrap_or(0),
+        current_platform_name(),
+      );
+      let auth_fp_js = crate::account_env::build_fingerprint_init_js(&auth_fp_profile);
       let timezone_init_script = Self::build_mobile_session_init_script(
         locale.as_deref(),
         timezone.as_deref(),
-        resolved_mobile_proxy.is_some(),
+        auth_has_proxy,
         self.auto_approve.load(Ordering::SeqCst),
+        account.webrtc_guard.unwrap_or(auth_has_proxy),
+        Some(auth_fp_js.as_str()),
       );
       let payload = crate::platform::mobile::OpenMobileAccountPayload {
         provider_id: account.provider_id.as_str().to_string(),

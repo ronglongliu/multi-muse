@@ -26,6 +26,7 @@ use crate::storage::{
   DirectApprovalRequest, DirectChatTopic, ExternalAgentKind, ExternalAgentRecord, GroupChatRecord,
   GroupMediaAttachment, GroupMemberRole, GroupReplyStatus, GroupSharedSkill, GroupWorkflowMode,
   NoteRecord, PromptTemplate, ProxyPool, QuotaDetail, SubscriptionNode,
+  PROXY_MODE_POOL, PROXY_MODE_SYSTEM,
   CUSTOM_REPLY_SOUND_FILE_SENTINEL,
 };
 use serde::Serialize;
@@ -113,6 +114,7 @@ static BUILTIN_BROWSER_PROXY_MODE_CACHE: std::sync::OnceLock<std::sync::RwLock<S
   std::sync::OnceLock::new();
 
 
+mod account_env_ops;
 mod auth_flows;
 mod direct_chat;
 mod group_chat;
@@ -129,6 +131,8 @@ mod webview_lifecycle;
 mod webview_scripts;
 #[cfg(test)]
 mod tests;
+
+pub use account_env_ops::{AccountEnvironmentResponse, AccountWorkspacePatch};
 
 #[allow(unused_imports)]
 use webview_scripts::*;
@@ -5914,6 +5918,19 @@ impl SessionManager {
           keep_ready_updated_at_ms: None,
           cue_agents: Vec::new(),
           active_cue_agent_uid: None,
+          proxy_mode: None,
+          tags: Vec::new(),
+          color: None,
+          proxy_auto_align: None,
+          proxy_dns_remote: None,
+          proxy_block_ipv6: None,
+          webrtc_guard: None,
+          fingerprint_reset_nonce: None,
+          exit_ip: None,
+          exit_region: None,
+          exit_checked_at_ms: None,
+          exit_latency_ms: None,
+          exit_protocol: None,
         };
         Self::validate_candidate_account_proxy_binding(&locked.store, &new_record)?;
         let mut candidate_store = locked.store.clone();
@@ -6050,7 +6067,7 @@ impl SessionManager {
   }
 
   #[allow(clippy::too_many_arguments)]
-  pub async fn test_account_proxy(
+  pub(super) async fn test_account_proxy_raw(
     &self,
     app: &AppHandle,
     raw_provider: &str,
@@ -6698,7 +6715,10 @@ impl SessionManager {
 
   #[cfg(desktop)]
   fn pool_route_changed(old: &ProxyPool, new: &ProxyPool, pinned: Option<&str>) -> bool {
-    if old.bypass_tun != new.bypass_tun || old.dynamic_rotating != new.dynamic_rotating {
+    if old.bypass_tun != new.bypass_tun
+      || old.dynamic_rotating != new.dynamic_rotating
+      || old.ipv6_enabled != new.ipv6_enabled
+    {
       return true;
     }
     let Some(id) = pinned.filter(|s| !s.is_empty()) else {
@@ -6725,6 +6745,7 @@ impl SessionManager {
     subscription_nodes: Option<Vec<SubscriptionNode>>,
     bypass_tun: bool,
     dynamic_rotating: bool,
+    ipv6_enabled: bool,
   ) -> Result<ManagerSnapshot, String> {
     let name = raw_name.trim();
     if name.is_empty() {
@@ -6799,6 +6820,7 @@ impl SessionManager {
         subscription_updated_at_ms: sub_updated_ms,
         bypass_tun,
         dynamic_rotating,
+        ipv6_enabled,
         updated_at_ms: now_ms(),
       };
       let mut candidate_store = locked.store.clone();
@@ -6826,6 +6848,8 @@ impl SessionManager {
             acc.proxy_pool_id = Some(resolved_id.clone());
             acc.proxy_pool_node_id = None;
             acc.proxy_url = None;
+            acc.proxy_via_relay = false;
+            acc.proxy_mode = Some(PROXY_MODE_POOL.to_string());
             if acc.timezone.is_none() {
               acc.timezone = timezone.clone();
             }
@@ -6838,6 +6862,7 @@ impl SessionManager {
         } else if was_bound {
           acc.proxy_pool_id = None;
           acc.proxy_pool_node_id = None;
+          acc.proxy_mode = Some(PROXY_MODE_SYSTEM.to_string());
         }
       }
       if candidate_store.settings.relay_proxy.enabled
@@ -6938,6 +6963,8 @@ impl SessionManager {
             acc.proxy_pool_id = Some(resolved_id.clone());
             acc.proxy_pool_node_id = None;
             acc.proxy_url = None;
+            acc.proxy_via_relay = false;
+            acc.proxy_mode = Some(PROXY_MODE_POOL.to_string());
             if acc.timezone.is_none() {
               acc.timezone = timezone.clone();
             }
@@ -6960,6 +6987,7 @@ impl SessionManager {
         } else if was_bound {
           acc.proxy_pool_id = None;
           acc.proxy_pool_node_id = None;
+          acc.proxy_mode = Some(PROXY_MODE_SYSTEM.to_string());
           affected_keys.push(AccountKey {
             provider_id: acc.provider_id.clone(),
             uuid: acc.uuid.clone(),

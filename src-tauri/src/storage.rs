@@ -613,6 +613,65 @@ fn default_proxy_pool_bypass_tun() -> bool {
   true
 }
 
+/// 账号级代理模式（显式三选一）：
+/// - `pool`：使用代理池节点（可固定池内节点或走动态模板 / 同地区容灾）
+/// - `manual`：单独代理（http / https / socks5 + 账密）
+/// - `system`：跟随系统网络（直连）
+pub const PROXY_MODE_POOL: &str = "pool";
+pub const PROXY_MODE_MANUAL: &str = "manual";
+pub const PROXY_MODE_SYSTEM: &str = "system";
+
+/// 按显式 `proxyMode` 归一账号代理模式；缺省或与旧字段不自洽时按旧字段推导，
+/// 保证旧版 accounts.json（只有 proxyPoolId / proxyUrl）无损迁移。
+pub fn normalize_account_proxy_mode(
+  raw: Option<&str>,
+  proxy_pool_id: Option<&str>,
+  proxy_url: Option<&str>,
+) -> String {
+  let has_pool = proxy_pool_id.is_some_and(|s| !s.trim().is_empty());
+  let has_url = proxy_url.is_some_and(|s| !s.trim().is_empty());
+  let inferred = if has_pool {
+    PROXY_MODE_POOL
+  } else if has_url {
+    PROXY_MODE_MANUAL
+  } else {
+    PROXY_MODE_SYSTEM
+  };
+  match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+    Some(PROXY_MODE_POOL) if has_pool => PROXY_MODE_POOL.to_string(),
+    Some(PROXY_MODE_MANUAL) if has_url => PROXY_MODE_MANUAL.to_string(),
+    Some(PROXY_MODE_SYSTEM) => PROXY_MODE_SYSTEM.to_string(),
+    Some(PROXY_MODE_POOL | PROXY_MODE_MANUAL) => inferred.to_string(),
+    _ => inferred.to_string(),
+  }
+}
+
+/// 账号标签归一：去空白、去重、截断到 8 个 × 24 字符。
+pub fn normalize_account_tags(raw: Vec<String>) -> Vec<String> {
+  let mut out = Vec::new();
+  for value in raw {
+    let tag: String = value.trim().chars().take(24).collect();
+    if tag.is_empty() || out.iter().any(|t| t == &tag) {
+      continue;
+    }
+    out.push(tag);
+    if out.len() >= 8 {
+      break;
+    }
+  }
+  out
+}
+
+/// 账号强调色（十六进制 `#rrggbb`）；非法值回退 None。
+pub fn normalize_account_color(raw: Option<&str>) -> Option<String> {
+  let value = raw?.trim();
+  let hex = value.strip_prefix('#')?;
+  if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+    return None;
+  }
+  Some(format!("#{}", hex.to_ascii_lowercase()))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProxyPool {
@@ -634,6 +693,9 @@ pub struct ProxyPool {
   pub bypass_tun: bool,
   #[serde(default)]
   pub dynamic_rotating: bool,
+  /// 池级 IPv6 路由开关：默认关闭（仅 IPv4 出站，防真实 IPv6 泄漏）。
+  #[serde(default)]
+  pub ipv6_enabled: bool,
   #[serde(default)]
   pub updated_at_ms: u64,
 }
@@ -709,6 +771,39 @@ pub struct AccountRecord {
   pub cue_agents: Vec<CueAgentProfile>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub active_cue_agent_uid: Option<String>,
+  /// 显式代理模式：pool / manual / system（旧数据加载时由 proxyPoolId / proxyUrl 推导回写）。
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub proxy_mode: Option<String>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub tags: Vec<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub color: Option<String>,
+  /// 随出口地区自动对齐时区 / 语言。
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub proxy_auto_align: Option<bool>,
+  /// 代理账号 DNS 经远端代理解析（socks5h / 远端解析语义）。
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub proxy_dns_remote: Option<bool>,
+  /// 禁用 IPv6 出站，防止真实 IPv6 绕过代理泄漏。
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub proxy_block_ipv6: Option<bool>,
+  /// 带代理账号注入 WebRTC relay-only 防泄漏脚本。
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub webrtc_guard: Option<bool>,
+  /// 重置指纹时递增；账号指纹由 uuid + nonce 确定性派生。
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub fingerprint_reset_nonce: Option<u64>,
+  /// 最近一次真实出口检测缓存（供账号列表与切号前校验）。
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub exit_ip: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub exit_region: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub exit_checked_at_ms: Option<u64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub exit_latency_ms: Option<u64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub exit_protocol: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1681,6 +1776,104 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
       } else {
         false
       };
+      let raw_proxy_mode = item_obj
+        .get("proxyMode")
+        .or_else(|| item_obj.get("proxy_mode"))
+        .and_then(|v| v.as_str());
+      let proxy_mode = normalize_account_proxy_mode(
+        raw_proxy_mode,
+        proxy_pool_id.as_deref(),
+        proxy_url.as_deref(),
+      );
+      if !raw_proxy_mode.is_some_and(|s| s.trim().eq_ignore_ascii_case(&proxy_mode)) {
+        dirty = true;
+      }
+      let (proxy_url, proxy_pool_id, proxy_pool_node_id, proxy_via_relay) = match proxy_mode.as_str() {
+        PROXY_MODE_SYSTEM => {
+          if proxy_url.is_some() || proxy_pool_id.is_some() || proxy_via_relay {
+            dirty = true;
+          }
+          (None, None, None, false)
+        }
+        PROXY_MODE_MANUAL => {
+          if proxy_pool_id.is_some() || proxy_pool_node_id.is_some() {
+            dirty = true;
+          }
+          (proxy_url, None, None, proxy_via_relay)
+        }
+        _ => {
+          if proxy_url.is_some() || proxy_via_relay {
+            dirty = true;
+          }
+          (None, proxy_pool_id, proxy_pool_node_id, false)
+        }
+      };
+      let tags = normalize_account_tags(
+        item_obj
+          .get("tags")
+          .and_then(|v| v.as_array())
+          .map(|arr| {
+            arr
+              .iter()
+              .filter_map(|v| v.as_str().map(ToString::to_string))
+              .collect::<Vec<_>>()
+          })
+          .unwrap_or_default(),
+      );
+      let raw_color = item_obj.get("color").and_then(|v| v.as_str());
+      let color = normalize_account_color(raw_color);
+      if raw_color.is_some() && color.is_none() {
+        dirty = true;
+      }
+      let proxy_auto_align = item_obj
+        .get("proxyAutoAlign")
+        .or_else(|| item_obj.get("proxy_auto_align"))
+        .and_then(|v| v.as_bool());
+      let proxy_dns_remote = item_obj
+        .get("proxyDnsRemote")
+        .or_else(|| item_obj.get("proxy_dns_remote"))
+        .and_then(|v| v.as_bool());
+      let proxy_block_ipv6 = item_obj
+        .get("proxyBlockIpv6")
+        .or_else(|| item_obj.get("proxy_block_ipv6"))
+        .and_then(|v| v.as_bool());
+      let webrtc_guard = item_obj
+        .get("webrtcGuard")
+        .or_else(|| item_obj.get("webrtc_guard"))
+        .and_then(|v| v.as_bool());
+      let fingerprint_reset_nonce = item_obj
+        .get("fingerprintResetNonce")
+        .or_else(|| item_obj.get("fingerprint_reset_nonce"))
+        .and_then(|v| v.as_u64());
+      let exit_ip = item_obj
+        .get("exitIp")
+        .or_else(|| item_obj.get("exit_ip"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+      let exit_region = item_obj
+        .get("exitRegion")
+        .or_else(|| item_obj.get("exit_region"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+      let exit_checked_at_ms = item_obj
+        .get("exitCheckedAtMs")
+        .or_else(|| item_obj.get("exit_checked_at_ms"))
+        .and_then(|v| v.as_u64());
+      let exit_latency_ms = item_obj
+        .get("exitLatencyMs")
+        .or_else(|| item_obj.get("exit_latency_ms"))
+        .and_then(|v| v.as_u64());
+      let exit_protocol = item_obj
+        .get("exitProtocol")
+        .or_else(|| item_obj.get("exit_protocol"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
       let cue_agents = item_obj
         .get("cueAgents")
         .or_else(|| item_obj.get("cue_agents"))
@@ -1733,6 +1926,19 @@ fn migrate_from_value(root: Value) -> Result<(AccountsStoreFile, bool), String> 
         keep_ready_updated_at_ms,
         cue_agents,
         active_cue_agent_uid,
+        proxy_mode: Some(proxy_mode),
+        tags,
+        color,
+        proxy_auto_align,
+        proxy_dns_remote,
+        proxy_block_ipv6,
+        webrtc_guard,
+        fingerprint_reset_nonce,
+        exit_ip,
+        exit_region,
+        exit_checked_at_ms,
+        exit_latency_ms,
+        exit_protocol,
       });
     }
   }
@@ -4001,6 +4207,19 @@ mod tests {
       keep_ready_updated_at_ms: None,
       cue_agents: Vec::new(),
       active_cue_agent_uid: None,
+      proxy_mode: None,
+      tags: Vec::new(),
+      color: None,
+      proxy_auto_align: None,
+      proxy_dns_remote: None,
+      proxy_block_ipv6: None,
+      webrtc_guard: None,
+      fingerprint_reset_nonce: None,
+      exit_ip: None,
+      exit_region: None,
+      exit_checked_at_ms: None,
+      exit_latency_ms: None,
+      exit_protocol: None,
     });
 
     super::save_store_atomic(&store_path, &store).expect("save with offload");
@@ -4066,5 +4285,66 @@ mod tests {
     assert_eq!(serialized_ja.get("locale").and_then(|v| v.as_str()), Some("ja-JP"));
     let reloaded: super::AccountRecord = serde_json::from_value(serialized_ja).unwrap();
     assert_eq!(reloaded.locale.as_deref(), Some("ja-JP"));
+  }
+
+  #[test]
+  fn account_proxy_mode_migrates_from_legacy_fields_and_is_explicit() {
+    let raw = json!({
+      "version": 2,
+      "accounts": [
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-0000000000b1", "alias": "pool", "proxyPoolId": "pool-a", "proxyPoolNodeId": "node-1" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-0000000000b2", "alias": "manual", "proxyUrl": "http://127.0.0.1:7890" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-0000000000b3", "alias": "direct" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-0000000000b4", "alias": "explicit-system", "proxyMode": "system", "proxyUrl": "http://127.0.0.1:7890", "proxyPoolId": "stale-pool" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-0000000000b5", "alias": "explicit-manual", "proxyMode": "manual", "proxyPoolId": "stale-pool", "proxyUrl": "socks5://127.0.0.1:1080" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-0000000000b6", "alias": "tags", "tags": [" 主力 ", "主力", "", "123456789012345678901234567890"], "color": "#AABBCC", "proxyAutoAlign": true, "proxyBlockIpv6": false, "webrtcGuard": true, "fingerprintResetNonce": 42, "exitIp": "1.1.1.1", "exitRegion": "HK · Hong Kong" },
+        { "providerId": "muse", "uuid": "00000000-0000-4000-8000-0000000000b7", "alias": "bad-color", "color": "red" }
+      ],
+      "proxyPools": [
+        { "id": "pool-a", "name": "池 A", "proxies": ["http://127.0.0.1:8080"] }
+      ]
+    });
+    let (store, dirty) = migrate_from_value(raw).expect("migrate proxy modes");
+    assert!(dirty);
+    assert_eq!(store.accounts[0].proxy_mode.as_deref(), Some("pool"));
+    assert_eq!(store.accounts[0].proxy_pool_id.as_deref(), Some("pool-a"));
+    assert_eq!(store.accounts[1].proxy_mode.as_deref(), Some("manual"));
+    assert_eq!(store.accounts[1].proxy_url.as_deref(), Some("http://127.0.0.1:7890"));
+    assert_eq!(store.accounts[2].proxy_mode.as_deref(), Some("system"));
+    assert_eq!(store.accounts[3].proxy_mode.as_deref(), Some("system"));
+    assert_eq!(store.accounts[3].proxy_url, None, "explicit system clears stale proxy fields");
+    assert_eq!(store.accounts[3].proxy_pool_id, None);
+    assert_eq!(store.accounts[4].proxy_mode.as_deref(), Some("manual"));
+    assert_eq!(store.accounts[4].proxy_pool_id, None);
+    assert_eq!(store.accounts[4].proxy_url.as_deref(), Some("socks5://127.0.0.1:1080"));
+    assert_eq!(store.accounts[5].tags, vec!["主力".to_string(), "123456789012345678901234".to_string()]);
+    assert_eq!(store.accounts[5].color.as_deref(), Some("#aabbcc"));
+    assert_eq!(store.accounts[5].proxy_auto_align, Some(true));
+    assert_eq!(store.accounts[5].proxy_block_ipv6, Some(false));
+    assert_eq!(store.accounts[5].webrtc_guard, Some(true));
+    assert_eq!(store.accounts[5].fingerprint_reset_nonce, Some(42));
+    assert_eq!(store.accounts[5].exit_ip.as_deref(), Some("1.1.1.1"));
+    assert_eq!(store.accounts[5].exit_region.as_deref(), Some("HK · Hong Kong"));
+    assert_eq!(store.accounts[6].color, None, "invalid color falls back to None");
+    assert!(store.accounts[0].proxy_dns_remote.is_none(), "unset guard flags stay None for default-on semantics");
+    assert!(!store.proxy_pools[0].ipv6_enabled, "pool IPv6 route default off");
+    // 回写后的账号再序列化时省略缺省字段，但显式模式保留。
+    let roundtrip = serde_json::to_value(&store.accounts[0]).unwrap();
+    assert_eq!(roundtrip.get("proxyMode").and_then(|v| v.as_str()), Some("pool"));
+    let roundtrip_system = serde_json::to_value(&store.accounts[2]).unwrap();
+    assert_eq!(roundtrip_system.get("proxyMode").and_then(|v| v.as_str()), Some("system"));
+  }
+
+  #[test]
+  fn proxy_mode_normalization_helpers_reject_unknown_modes() {
+    assert_eq!(super::normalize_account_proxy_mode(Some("pool"), Some("p"), None), "pool");
+    assert_eq!(super::normalize_account_proxy_mode(Some("manual"), None, Some("http://h:1")), "manual");
+    assert_eq!(super::normalize_account_proxy_mode(Some("system"), Some("p"), Some("http://h:1")), "system");
+    assert_eq!(super::normalize_account_proxy_mode(Some("pool"), None, Some("http://h:1")), "manual");
+    assert_eq!(super::normalize_account_proxy_mode(Some("manual"), None, None), "system");
+    assert_eq!(super::normalize_account_proxy_mode(Some("weird"), Some("p"), None), "pool");
+    assert_eq!(super::normalize_account_color(Some("#12AbCd")), Some("#12abcd".to_string()));
+    assert_eq!(super::normalize_account_color(Some("blue")), None);
+    assert!(super::normalize_account_tags(vec!["a".into(), " a ".into(), "b".into()]) == vec!["a".to_string(), "b".to_string()]);
   }
 }

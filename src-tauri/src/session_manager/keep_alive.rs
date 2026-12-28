@@ -1024,6 +1024,19 @@ mod keep_alive_tests {
       keep_ready_updated_at_ms: None,
       cue_agents: Vec::new(),
       active_cue_agent_uid: None,
+      proxy_mode: None,
+      tags: Vec::new(),
+      color: None,
+      proxy_auto_align: None,
+      proxy_dns_remote: None,
+      proxy_block_ipv6: None,
+      webrtc_guard: None,
+      fingerprint_reset_nonce: None,
+      exit_ip: None,
+      exit_region: None,
+      exit_checked_at_ms: None,
+      exit_latency_ms: None,
+      exit_protocol: None,
     }
   }
 

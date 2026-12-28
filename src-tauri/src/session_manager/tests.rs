@@ -29,6 +29,19 @@
       keep_ready_updated_at_ms: None,
       cue_agents: Vec::new(),
       active_cue_agent_uid: None,
+      proxy_mode: None,
+      tags: Vec::new(),
+      color: None,
+      proxy_auto_align: None,
+      proxy_dns_remote: None,
+      proxy_block_ipv6: None,
+      webrtc_guard: None,
+      fingerprint_reset_nonce: None,
+      exit_ip: None,
+      exit_region: None,
+      exit_checked_at_ms: None,
+      exit_latency_ms: None,
+      exit_protocol: None,
     }
   }
 
@@ -3228,6 +3241,7 @@
       subscription_updated_at_ms: None,
       bypass_tun: false,
       dynamic_rotating: false,
+      ipv6_enabled: false,
       updated_at_ms: 1,
     };
 
@@ -3942,6 +3956,7 @@
       subscription_updated_at_ms: Some(100),
       bypass_tun: true,
       dynamic_rotating: false,
+      ipv6_enabled: false,
       updated_at_ms: 100,
     };
 
@@ -4055,6 +4070,7 @@
       subscription_updated_at_ms: None,
       bypass_tun: true,
       dynamic_rotating: false,
+      ipv6_enabled: false,
       updated_at_ms: 100,
     };
     let mut acc = make_test_account(ProviderId::muse(), "uuid-fo-1", "FO");
@@ -4183,6 +4199,7 @@
       updated_at_ms: 0,
       bypass_tun: true,
       dynamic_rotating: false,
+      ipv6_enabled: false,
     };
     let pools = [pool];
 
@@ -4310,6 +4327,7 @@
       updated_at_ms: 0,
       bypass_tun: true,
       dynamic_rotating: false,
+      ipv6_enabled: false,
     };
     store.proxy_pools.push(pool);
     let mut a1 = make_test_account(ProviderId::muse(), "00000000-0000-4000-8000-000000000921", "A1");
@@ -4644,6 +4662,7 @@
       updated_at_ms: 0,
       bypass_tun: false,
       dynamic_rotating: false,
+      ipv6_enabled: false,
     };
 
     let upd = SessionManager::build_builtin_browser_pool_route_update(
@@ -4890,6 +4909,7 @@
       updated_at_ms: 0,
       bypass_tun: false,
       dynamic_rotating: false,
+      ipv6_enabled: false,
     });
     store.settings.builtin_browser_proxy_mode = "pool:empty_pool".to_string();
     assert!(SessionManager::resolve_builtin_browser_proxy_locked(&store, None).is_err());

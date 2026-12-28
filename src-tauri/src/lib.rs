@@ -1,3 +1,4 @@
+mod account_env;
 mod runtime_log;
 #[cfg(desktop)]
 mod browser_bridge;
@@ -634,6 +635,71 @@ async fn rename_account(
       lightweight_chat,
       keep_ready,
     )
+    .await
+}
+
+#[tauri::command]
+async fn save_account_workspace_settings(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  provider_id: String,
+  uuid: String,
+  patch: session_manager::AccountWorkspacePatch,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以保存账号设置".to_string());
+  }
+  mgr
+    .update_account_workspace_settings(&app, &provider_id, &uuid, patch)
+    .await
+}
+
+#[tauri::command]
+async fn detect_account_environment(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  provider_id: String,
+  uuid: String,
+) -> Result<session_manager::AccountEnvironmentResponse, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以检测账号环境".to_string());
+  }
+  mgr
+    .detect_account_environment(&app, &provider_id, &uuid)
+    .await
+}
+
+#[tauri::command]
+async fn reset_account_fingerprint(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  provider_id: String,
+  uuid: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以重置账号指纹".to_string());
+  }
+  mgr
+    .reset_account_fingerprint(&app, &provider_id, &uuid)
+    .await
+}
+
+#[tauri::command]
+async fn apply_account_environment_alignment(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  provider_id: String,
+  uuid: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以对齐账号环境".to_string());
+  }
+  mgr
+    .apply_account_environment_alignment(&app, &provider_id, &uuid)
     .await
 }
 
@@ -1618,6 +1684,7 @@ async fn save_proxy_pool(
   subscription_nodes: Option<Vec<SubscriptionNode>>,
   bypass_tun: Option<bool>,
   dynamic_rotating: Option<bool>,
+  ipv6_enabled: Option<bool>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以配置代理池".to_string());
@@ -1635,6 +1702,7 @@ async fn save_proxy_pool(
       subscription_nodes,
       bypass_tun.unwrap_or(true),
       dynamic_rotating.unwrap_or(false),
+      ipv6_enabled.unwrap_or(false),
     )
     .await
 }
@@ -3900,6 +3968,10 @@ pub fn run() {
       select_provider,
       add_account,
       rename_account,
+      save_account_workspace_settings,
+      detect_account_environment,
+      reset_account_fingerprint,
+      apply_account_environment_alignment,
       test_account_proxy,
       update_relay_proxy_settings,
       fetch_subscription_nodes,

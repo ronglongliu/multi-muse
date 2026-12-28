@@ -710,6 +710,9 @@ impl SessionManager {
       }
     }
 
+    // 切号前真实出口校验：带代理账号必须通过出口探测且未检测到 IP 泄漏，否则阻断打开。
+    self.ensure_proxy_exit_guard(&key).await?;
+
     let (needs_cue_probe, needs_lw_probe, should_resume_pull) = {
       let locked = self.inner.lock().await;
       if !locked.conflicts.is_empty()
@@ -1423,6 +1426,8 @@ impl SessionManager {
     proxy_url: Option<&Url>,
     timezone: Option<&str>,
     locale: Option<&str>,
+    fingerprint_js: &str,
+    webrtc_guard: bool,
     webview_label: &str,
     view_instance_id: u64,
     allow_blank: Arc<AtomicBool>,
@@ -1543,13 +1548,19 @@ impl SessionManager {
     }
     let popup_locale_js = locale_js;
 
-    // 仅带代理的账号注入 WebRTC 防泄漏脚本，无代理账号零影响。
+    // 稳定账号指纹：按 uuid + fingerprintResetNonce 确定性派生，全帧注入（含 iframe）。
     #[cfg(not(windows))]
-    if proxy_url.is_some() {
+    {
+      builder = builder.initialization_script_for_all_frames(fingerprint_js);
+    }
+    let popup_fingerprint_js = fingerprint_js.to_string();
+    // 带代理账号默认注入 WebRTC 防泄漏脚本（账号设置可切换，默认开启）。
+    #[cfg(not(windows))]
+    if webrtc_guard {
       builder = builder
         .initialization_script_for_all_frames(platform::build_webrtc_leak_guard_init_js());
     }
-    let popup_needs_webrtc_guard = proxy_url.is_some();
+    let popup_needs_webrtc_guard = webrtc_guard;
 
     let mut builder = builder
     .on_navigation(move |url| {
@@ -1700,6 +1711,7 @@ impl SessionManager {
       let popup_pending_dl = Arc::clone(&pending_for_popup_dl);
       let popup_tz_js = popup_timezone_js.clone();
       let popup_loc_js = popup_locale_js.clone();
+      let popup_fp_js = popup_fingerprint_js.clone();
 
       let popup_builder = tauri::WebviewWindowBuilder::new(
         &app_for_popup,
@@ -1724,6 +1736,8 @@ impl SessionManager {
         popup_builder
       };
       #[cfg(not(windows))]
+      let popup_builder = popup_builder.initialization_script_for_all_frames(popup_fp_js.as_str());
+      #[cfg(not(windows))]
       let popup_builder = if popup_needs_webrtc_guard {
         popup_builder
           .initialization_script_for_all_frames(platform::build_webrtc_leak_guard_init_js())
@@ -1731,7 +1745,7 @@ impl SessionManager {
         popup_builder
       };
       #[cfg(windows)]
-      let _ = (popup_loc_js, popup_needs_webrtc_guard);
+      let _ = (popup_loc_js, popup_fp_js, popup_needs_webrtc_guard);
       let popup_builder = popup_builder
       .title(&popup_title)
       .on_download(move |_wv, event| {
@@ -2106,7 +2120,7 @@ impl SessionManager {
     alive_flag: &Arc<AtomicBool>,
     load_gen: &Arc<AtomicU64>,
   ) -> Result<Option<tauri::Error>, String> {
-    let (proxy_url, timezone, locale, provider_spec, paint_flag, input_flag) = {
+    let (proxy_url, timezone, locale, provider_spec, paint_flag, input_flag, fingerprint_js, webrtc_guard) = {
       let locked = self.inner.lock().await;
       if !Self::is_view_instance_valid(&locked, key, view_instance_id) {
         return Ok(None);
@@ -2124,6 +2138,12 @@ impl SessionManager {
         .get(key)
         .map(|e| (Arc::clone(&e.paint_ready_flag), Arc::clone(&e.input_ready_flag)))
         .unwrap_or_else(|| (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false))));
+      let has_proxy = account.proxy_pool_id.is_some() || account.proxy_url.is_some();
+      let profile = crate::account_env::fingerprint_profile_for(
+        &account.uuid,
+        account.fingerprint_reset_nonce.unwrap_or(0),
+        current_platform_name(),
+      );
       (
         Self::resolve_account_effective_proxy(&locked.store, account)?,
         account.timezone.clone(),
@@ -2131,6 +2151,8 @@ impl SessionManager {
         spec,
         pf,
         inf,
+        crate::account_env::build_fingerprint_init_js(&profile),
+        account.webrtc_guard.unwrap_or(has_proxy),
       )
     };
     let builder = self.build_desktop_account_webview(
@@ -2142,6 +2164,8 @@ impl SessionManager {
       proxy_url.as_ref(),
       timezone.as_deref(),
       locale.as_deref(),
+      fingerprint_js.as_str(),
+      webrtc_guard,
       webview_label,
       view_instance_id,
       Arc::new(AtomicBool::new(true)),
@@ -2247,7 +2271,7 @@ impl SessionManager {
     load_gen: &Arc<AtomicU64>,
   ) -> Result<(), String> {
     let _ = load_gen;
-    let (proxy_url, timezone, locale, uuid, profile_dir, entry_url_str) = {
+    let (proxy_url, timezone, locale, uuid, profile_dir, entry_url_str, fingerprint_js) = {
       let mut locked = self.inner.lock().await;
       if !Self::is_view_instance_valid(&locked, key, view_instance_id) {
         drop(locked);
@@ -2266,9 +2290,15 @@ impl SessionManager {
       let proxy_url = Self::resolve_account_effective_proxy(&locked.store, account)?;
       let timezone = account.timezone.clone();
       let locale = account.locale.clone();
+      let profile = crate::account_env::fingerprint_profile_for(
+        &account.uuid,
+        account.fingerprint_reset_nonce.unwrap_or(0),
+        current_platform_name(),
+      );
+      let fingerprint_js = crate::account_env::build_fingerprint_init_js(&profile);
       let uuid = Uuid::parse_str(&key.uuid).map_err(|err| format!("非法 UUID: {err}"))?;
       let profile_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
-      (proxy_url, timezone, locale, uuid, profile_dir, pending_url.unwrap_or(spec.info.entry_url))
+      (proxy_url, timezone, locale, uuid, profile_dir, pending_url.unwrap_or(spec.info.entry_url), fingerprint_js)
     };
     let uses_proxy = proxy_url.is_some();
 
@@ -2282,6 +2312,7 @@ impl SessionManager {
         &profile_dir,
         timezone.as_deref(),
         locale.as_deref(),
+        Some(fingerprint_js.as_str()),
       )
       .await?;
     }
@@ -2313,6 +2344,8 @@ impl SessionManager {
       };
       platform::verify_and_configure_macos_webview(webview, uuid, proxy_url, on_failed).await?;
     }
+    #[cfg(not(windows))]
+    let _ = &fingerprint_js;
     #[cfg(all(not(windows), not(target_os = "macos")))]
     {
       let _ = (timezone, locale);
@@ -3769,6 +3802,8 @@ impl SessionManager {
     timezone: Option<&str>,
     has_proxy: bool,
     auto_approve: bool,
+    webrtc_guard: bool,
+    fingerprint_js: Option<&str>,
   ) -> Option<String> {
     let flag = if auto_approve { "true" } else { "false" };
     let approve_js = format!(
@@ -3783,8 +3818,11 @@ impl SessionManager {
         parts.push(tz_js);
       }
     }
-    // 仅带代理的账号注入 WebRTC 防泄漏脚本，无代理账号零影响。
-    if has_proxy {
+    if let Some(fp_js) = fingerprint_js.map(str::trim).filter(|s| !s.is_empty()) {
+      parts.push(fp_js.to_string());
+    }
+    // 带代理账号默认注入 WebRTC 防泄漏脚本（账号设置可切换）。
+    if has_proxy && webrtc_guard {
       parts.push(platform::build_webrtc_leak_guard_init_js().to_string());
     }
     parts.push(approve_js);
@@ -3880,11 +3918,20 @@ impl SessionManager {
         return Ok(Self::snapshot_from_locked(&locked));
       }
     };
+    let mobile_has_proxy = resolved_mobile_proxy.is_some();
+    let mobile_fp_profile = crate::account_env::fingerprint_profile_for(
+      &account.uuid,
+      account.fingerprint_reset_nonce.unwrap_or(0),
+      current_platform_name(),
+    );
+    let mobile_fp_js = crate::account_env::build_fingerprint_init_js(&mobile_fp_profile);
     let timezone_init_script = Self::build_mobile_session_init_script(
       account.locale.as_deref(),
       account.timezone.as_deref(),
-      resolved_mobile_proxy.is_some(),
+      mobile_has_proxy,
       self.auto_approve.load(Ordering::SeqCst),
+      account.webrtc_guard.unwrap_or(mobile_has_proxy),
+      Some(mobile_fp_js.as_str()),
     );
     let payload = crate::platform::mobile::OpenMobileAccountPayload {
       provider_id: account.provider_id.as_str().to_string(),
@@ -4579,7 +4626,7 @@ impl SessionManager {
       return;
     };
 
-    let (proxy, profile_dir, timezone, locale) = {
+    let (proxy, profile_dir, timezone, locale, meta_fp_js, meta_webrtc_guard) = {
       let locked = self.inner.lock().await;
       if !Self::is_view_instance_valid(&locked, &key, view_instance_id) {
         return;
@@ -4600,7 +4647,20 @@ impl SessionManager {
         return;
       };
       let p_dir = locked.app_data_dir.join("profiles").join(&key.uuid);
-      (proxy_opt, p_dir, acc.timezone.clone(), acc.locale.clone())
+      let meta_has_proxy = acc.proxy_pool_id.is_some() || acc.proxy_url.is_some();
+      let meta_profile = crate::account_env::fingerprint_profile_for(
+        &acc.uuid,
+        acc.fingerprint_reset_nonce.unwrap_or(0),
+        current_platform_name(),
+      );
+      (
+        proxy_opt,
+        p_dir,
+        acc.timezone.clone(),
+        acc.locale.clone(),
+        crate::account_env::build_fingerprint_init_js(&meta_profile),
+        acc.webrtc_guard.unwrap_or(meta_has_proxy),
+      )
     };
 
     let root_meta_url = Url::parse("https://www.meta.com/").unwrap_or_else(|_| meta_home_url.clone());
@@ -4688,13 +4748,14 @@ impl SessionManager {
           builder =
             builder.initialization_script_for_all_frames(platform::build_locale_override_init_js(loc));
         }
-        if proxy.is_some() {
+        builder = builder.initialization_script_for_all_frames(meta_fp_js.as_str());
+        if meta_webrtc_guard {
           builder = builder
             .initialization_script_for_all_frames(platform::build_webrtc_leak_guard_init_js());
         }
       }
       #[cfg(windows)]
-      let _ = (&timezone, &locale);
+      let _ = (&timezone, &locale, &meta_fp_js, meta_webrtc_guard);
 
       #[cfg(target_os = "macos")]
       {

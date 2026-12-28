@@ -3465,8 +3465,9 @@ mod desktop_runtime {
       None
     };
 
+    let allow_ipv6 = pools.iter().any(|p| p.ipv6_enabled);
     let mut plan = mihomo_runtime::Plan::prepare(
-      &flat_items, relay_spec.as_ref(), &chained_specs, bypass_iface.as_deref(), true,
+      &flat_items, relay_spec.as_ref(), &chained_specs, bypass_iface.as_deref(), true, allow_ipv6,
     ).await?;
     let mut next_map: HashMap<String, Vec<PoolLocalNode>> = HashMap::new();
     // Keep the original pool order when both engines serve the same pool.
@@ -3529,7 +3530,7 @@ mod desktop_runtime {
       landing_url: landing_url.to_string(),
     };
     let plan = mihomo_runtime::Plan::prepare(
-      &[], Some(relay_spec), &[chain_spec], bypass_iface.as_deref(), false,
+      &[], Some(relay_spec), &[chain_spec], bypass_iface.as_deref(), false, false,
     ).await?;
     let local = plan.routes.chains.get("probe").ok_or("链式代理尚未就绪")?;
     check_chain_target(relay_spec, entry_url, local.as_str()).await
@@ -4351,6 +4352,7 @@ default            192.168.1.1        UGScg                 en0
       subscription_updated_at_ms: None,
       bypass_tun: true,
       dynamic_rotating: false,
+      ipv6_enabled: false,
       updated_at_ms: 0,
     };
     let relay_cfg = crate::storage::RelayProxyConfig {
@@ -4454,6 +4456,7 @@ secret: "my-clash-secret"
       subscription_updated_at_ms: None,
       bypass_tun: true,
       dynamic_rotating: false,
+      ipv6_enabled: false,
       updated_at_ms: 0,
     };
     let mut pinned = HashSet::new();
@@ -4480,6 +4483,7 @@ secret: "my-clash-secret"
       subscription_updated_at_ms: None,
       bypass_tun: true,
       dynamic_rotating: false,
+      ipv6_enabled: false,
       updated_at_ms: 0,
     };
     let deleted_manual = crate::storage::RelayProxyConfig {
@@ -4571,6 +4575,7 @@ items:
       updated_at_ms: 0,
       bypass_tun: true,
       dynamic_rotating: false,
+      ipv6_enabled: false,
     };
     let relay = crate::storage::RelayProxyConfig {
       enabled: true,

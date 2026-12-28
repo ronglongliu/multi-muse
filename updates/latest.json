@@ -1,20 +1,20 @@
 {
-  "version": "2.4.0",
-  "notes": "## 更新与优化\n\n### 第 12 版工作台构建\n- **采用第 12 版原型构建**：桌面前端直接使用第 12 版设计稿的 `index.html` 与 `app.js` 构建，不再沿用旧版工作台模板叠加修改；保留第 12 版的单列侧栏（协作群 / Bot / Muse 账号）、山水画布舞台、Bot 设定与独立对话、群聊评审与共享记忆、完整设置中心（常规 / 外观 / Bot 与角色 / 协作与记忆 / 通知 / 性能与保活 / 账号与网络 / 数据与备份 / 关于）。\n- **毛绒小人图标**：应用安装包图标与工作台左上角品牌标统一使用原有毛绒小人 Logo，替换第 12 版原型里的占位山形标记，并同步用于设置「关于」页品牌标。\n- **保留旧版本地分支**：原 v2.3.0 版本分支与发布保持在本地完整保留，第 12 版构建在独立分支提交并按新版本标签发布。\n- **版本信息更新**：应用版本更新为 v2.4.0，发布说明与 README 同步。\n\n---\n\n## What's New & Improved\n\n### Design 12 Workspace Build\n- **Built from the Design 12 prototype**: the desktop frontend now ships the Design 12 prototype's `index.html` and `app.js` directly instead of layering changes onto the previous workbench template. It keeps the Design 12 single-column sidebar (Collaboration groups / Bots / Muse accounts), scenic canvas stage, Bot settings and private conversations, group review and shared memory, and the complete settings center (General / Appearance / Bots & roles / Collaboration & memory / Notifications / Performance & keep-alive / Accounts & network / Data & backup / About).\n- **Plush mascot logo**: both the app installer icon and the in-app brand mark use the original plush mascot logo, replacing the placeholder mountain mark from the Design 12 prototype and applying the same logo on the About page.\n- **Local v2.3.0 branch kept**: the previous v2.3.0 branch and release remain intact locally; the Design 12 build is committed on a separate branch and tagged as the new release.\n- **Version metadata updated**: app version bumped to v2.4.0 with matching README and release notes.",
-  "pub_date": "2026-12-28T15:34:20Z",
-  "release_page_url": "https://github.com/zzzzes/multi-muse/releases/tag/v2.4.0",
+  "version": "2.2.0",
+  "notes": "## 更新与优化\n\n### 多账号防封与网络隔离加固\n- **代理账号全端 WebRTC IP 防泄漏**：仅对已配置代理的账号生效（直连账号零改动）。Windows WebView2 强制启用 `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`；macOS / Linux / Android / iOS 及带代理的弹窗、小豆 SSO、Meta 探测临时视图与内置浏览器标签，通过全帧脚本（含 iframe）将 `RTCPeerConnection` 收口为 `relay` 策略并过滤 `host` / `srflx` / `prflx` 候选，防止借 WebRTC 穿透代理暴露真实 IP。\n- **默认开启同代理保活隔离与同出口实时预警**：新配置默认启用「同代理仅保活当前账号」（保留旧配置显式关闭的值），避免同一出口 IP 上多个账号同时心跳；在添加/编辑账号弹窗与详情抽屉内实时检测同平台同出口冲突并展示脱敏预警条（统一兼容静态代理、十进制端口规范化及代理池节点分配口径）。\n- **每账号独立区域语言（Locale）与 macOS Safari UA 校准**：新增可选账号语言标签（严格 BCP-47 校验，支持「按时区匹配」一键推荐、持久化与加密同步），同步生效于 Windows WebView2 CDP `Emulation.setLocaleOverride`、macOS/移动端全帧 JS 语言覆写及 5 大原生直连协议的 `Accept-Language` / 语言头；macOS WebView UA 改为按系统 `ProductVersion` 动态对齐对应 Safari 版本，消除固定旧版 UA 特征。\n- **同平台多账号群聊自动错峰与并发提醒**：群聊（Parallel / A2A 接力及后续接力跳 / Commander 模式）对同一内置平台的第 2 个及以上并发账号自动施加非重叠随机错峰延迟（休眠发生在获取并发槽位之前，唤醒后校验成员与消息仍有效），外部 CLI / OpenAI 兼容成员不受影响；新建/编辑群聊弹窗与发送区同步展示对齐后端派发口径的同平台并发提醒。\n\n---\n\n## What's New & Improved\n\n### Multi-Account Anti-Ban & Isolation Hardening\n- **Cross-platform WebRTC IP leak protection for proxied accounts**: applies strictly to proxied accounts (non-proxied accounts remain untouched). Windows WebView2 enforces `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`; macOS / Linux / Android / iOS — including popups, Xiaodou SSO, temporary Meta identity WebViews, and proxied built-in browser tabs — inject an all-frames (`iframe`-aware) `RTCPeerConnection` relay-only guard that filters `host`, `srflx`, and `prflx` ICE/SDP candidates.\n- **Default-on same-proxy keep-alive isolation & live same-exit warnings**: enables single-active keep-alive per shared proxy by default for fresh setups (preserving explicit legacy `false` settings) and adds real-time credential-redacted amber warnings in the Add/Edit Account modal and Detail Drawer whenever two accounts on the same platform share an exit route (aligned with backend proxy-pool hashing and port normalization).\n- **Per-account locale alignment & dynamic macOS Safari UA calibration**: adds optional per-account BCP-47 `locale` with one-click timezone-based suggestion, persistence, encrypted sync, Windows WebView2 CDP `Emulation.setLocaleOverride`, all-frames JS locale override on macOS/mobile, and consistent `Accept-Language` / locale headers across all 5 native direct-chat protocol clients; replaces hardcoded `Version/18.0` macOS Safari UAs with dynamic calibration from `SystemVersion.plist`.\n- **Automatic same-platform group concurrency staggering & warnings**: introduces non-overlapping randomized stagger delays for the 2nd+ concurrent built-in account on the same platform across Parallel, A2A Relay (initial & follow-up hops), and Commander workflows (sleeping before semaphore acquisition and validating membership on wake), while leaving external CLI / OpenAI-compatible agents untouched; adds matching concurrency warnings in the group modal and composer bar.",
+  "pub_date": "2026-12-27T07:28:14Z",
+  "release_page_url": "https://github.com/zzzzes/multi-muse/releases/tag/v2.2.0",
   "platforms": {
     "windows": {
-      "url": "https://github.com/zzzzes/multi-muse/releases/download/v2.4.0/multi-muse-windows-x64-setup.exe",
-      "sha256": "e9a33fcf2afa4071f19b9af6e1da1ce673427396131bcdc8194607b4c2b62017",
+      "url": "https://github.com/zzzzes/multi-muse/releases/download/v2.2.0/multi-muse-windows-x64-setup.exe",
+      "sha256": "b63541660a6ac25fd3ca961cc6636f55f20f93c3fdc62f472f0cc4a09d9a5f48",
       "filename": "multi-muse-windows-x64-setup.exe",
-      "size": 36738608
+      "size": 37362775
     },
     "macos": {
-      "url": "https://github.com/zzzzes/multi-muse/releases/download/v2.4.0/multi-muse-macos-universal.app.tar.gz",
-      "sha256": "9b217cac4724e082fbc576406c55f5fc1f82c4ba47a2d2d885abfee3afee7d52",
+      "url": "https://github.com/zzzzes/multi-muse/releases/download/v2.2.0/multi-muse-macos-universal.app.tar.gz",
+      "sha256": "c89f7d6f9918fda7e10577fbb36c0d10c8a21d850967ec1e9eee06cc389b2dcc",
       "filename": "multi-muse-macos-universal.app.tar.gz",
-      "size": 98505933
+      "size": 99068298
     }
   }
 }
